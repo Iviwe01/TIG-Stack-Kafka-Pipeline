@@ -1,0 +1,9 @@
+.git
+.gitignore
+README.md
+.env
+admin-token.json
+config/
+update-tokens.ps1
+update-tokens.sh
+*.log

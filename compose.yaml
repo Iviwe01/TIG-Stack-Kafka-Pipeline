@@ -1,0 +1,113 @@
+name: influxdb3
+services:
+  influxdb3-core:
+    container_name: influxdb3-core
+    image: influxdb:3.6-core
+    user: root
+    ports:
+      - "8181:8181"
+    command: ["influxdb3", "serve", "--node-id=node0", "--object-store=file", "--data-dir=/var/lib/influxdb3/data", "--plugin-dir=/var/lib/influxdb3/plugins"]
+    volumes:
+      - influxdb-data:/var/lib/influxdb3/data
+      - influxdb-plugins:/var/lib/influxdb3/plugins
+      - ./admin-token.json:/admin-token.json:ro
+    env_file:
+      - .env
+    environment:
+      - INFLUXDB3_ADMIN_TOKEN_FILE=/admin-token.json
+    healthcheck:
+      test: ["CMD-SHELL", "curl -H 'Authorization: Bearer $ADMIN_TOKEN' http://localhost:8181/health -s -o /dev/null -w '%{http_code}' | grep -q '200'"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - tig
+
+  telegraf:
+    image: telegraf:1.36-alpine
+    hostname: telegraf
+    depends_on:
+      influxdb3-core:
+        condition: service_healthy
+    env_file:
+      - ./telegraf/telegraf.env
+    volumes:
+      - ./telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro
+      # host metrics access for system input
+      - /:/hostfs:ro
+      - /var/run/utmp:/hostfs/var/run/utmp:ro
+      - /run/udev:/run/udev:ro
+      # docker metrics safely via socket-proxy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z localhost 10000"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - tig
+      - socket-proxy
+
+
+  socket-proxy:
+    image: tecnativa/docker-socket-proxy:latest
+    privileged: true
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - CONTAINERS=1
+      - IMAGES=1
+      - INFO=1
+      - NETWORKS=1
+      - SYSTEM=1
+      - VOLUMES=1
+    expose: ["2375"]
+    restart: unless-stopped
+    networks:
+      - socket-proxy
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    depends_on:
+      influxdb3-core:
+        condition: service_healthy
+    volumes:
+      - grafana-data:/var/lib/grafana
+    restart: unless-stopped
+    networks:
+      - tig
+
+  explorer:
+    image: influxdata/influxdb3-ui
+    ports:
+      - "8888:80"
+      - "8889:8888"
+    depends_on:
+      influxdb3-core:
+        condition: service_healthy
+    volumes:
+      - ./config:/app-root/config:ro
+    environment:
+      DEFAULT_API_TOKEN: ${ADMIN_TOKEN}
+      DEFAULT_SERVER_NAME: Local InfluxDB 3
+      DEFAULT_INFLUX_SERVER: http://influxdb3-core:8181
+      DEFAULT_INFLUX_DATABASE: telegraf
+    command: ["--mode=admin"]
+    restart: unless-stopped
+    networks:
+      - tig
+
+networks:
+  socket-proxy:
+    internal: true
+  tig:
+    driver: bridge
+
+volumes:
+  influxdb-data:
+  influxdb-plugins:
+  grafana-data:
