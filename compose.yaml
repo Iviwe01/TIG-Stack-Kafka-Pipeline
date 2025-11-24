@@ -6,7 +6,7 @@ services:
     user: root
     ports:
       - "8181:8181"
-    command: ["influxdb3", "serve", "--node-id=node0", "--object-store=file", "--data-dir=/var/lib/influxdb3/data", "--plugin-dir=/var/lib/influxdb3/plugins"]
+    command: ["influxdb3", "serve", "--node-id=node0", "--object-store=file", "--data-dir=/var/lib/influxdb3/data", "--plugin-dir=/var/lib/influxdb3/plugins", "--query-file-limit=10000"]
     volumes:
       - influxdb-data:/var/lib/influxdb3/data
       - influxdb-plugins:/var/lib/influxdb3/plugins
@@ -77,6 +77,7 @@ services:
         condition: service_healthy
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./grafana/datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml:ro
     restart: unless-stopped
     networks:
       - tig
@@ -98,6 +99,104 @@ services:
       DEFAULT_INFLUX_DATABASE: telegraf
     command: ["--mode=admin"]
     restart: unless-stopped
+    networks:
+      - tig
+
+  socketserver:
+    image: python:3.14-alpine
+    depends_on:
+      telegraf:
+        condition: service_healthy
+    volumes:
+      - ./socketserver:/socketserver:ro
+      - ./data:/data:ro
+    environment:
+      - EMIT_DELAY_MIN=0.001
+      - EMIT_DELAY_MAX=0.005
+      - RATINGS_FILE=/data/ratings-small.csv
+    command: ["python", "/socketserver/socketserver.py"]
+    restart: "no"
+    networks:
+      - tig
+
+  python-client:
+    image: python:3.14-alpine
+    depends_on:
+      influxdb3-core:
+        condition: service_healthy
+    volumes:
+      - ./python-client:/app:ro
+      - ./data:/data:ro
+    environment:
+      - INFLUXDB_HOST=influxdb3-core:8181
+      - INFLUXDB_TOKEN=${ADMIN_TOKEN}
+      - INFLUXDB_DATABASE=telegraf
+      - RATINGS_FILE=/data/ratings-small.csv
+      - BATCH_SIZE=100
+      - EMIT_DELAY=0.01
+    working_dir: /app
+    command: sh -c "pip install --no-cache-dir -r requirements.txt && python ratings_client.py"
+    restart: "no"
+    networks:
+      - tig
+
+  # Part 8 - Message Queue Architecture
+  zookeeper:
+    image: wurstmeister/zookeeper:latest
+    container_name: influxdb3-zookeeper
+    ports:
+      - "2181:2181"
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    restart: unless-stopped
+    networks:
+      - tig
+
+  kafka:
+    image: wurstmeister/kafka:latest
+    container_name: influxdb3-kafka
+    ports:
+      - "9092:9092"
+    depends_on:
+      - zookeeper
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENERS: PLAINTEXT://0.0.0.0:9092
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions.sh --bootstrap-server localhost:9092 || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    networks:
+      - tig
+
+  kafka-producer:
+    image: python:3.12-slim
+    container_name: influxdb3-kafka-producer
+    depends_on:
+      kafka:
+        condition: service_healthy
+    volumes:
+      - ./kafka-producer:/app
+      - ./data:/data:ro
+    working_dir: /app
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      KAFKA_TOPIC: ratings
+      RATINGS_FILE: /data/ratings-small.csv
+      BATCH_SIZE: 100
+    command: >
+      sh -c "pip install --no-cache-dir -r requirements.txt &&
+             python kafka_ratings_producer.py"
+    restart: "no"
     networks:
       - tig
 

@@ -4,3 +4,5 @@ admin-token.json
 config/config.json
 !config/config.json.example
 socketserver/data/*.csv
+data/ratings.csv
+data/transactions.csv

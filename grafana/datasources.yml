@@ -1,0 +1,14 @@
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB
+    type: influxdb
+    access: proxy
+    url: http://influxdb3-core:8181
+    jsonData:
+      version: SQL
+      dbName: telegraf
+      httpMode: POST
+    secureJsonData:
+      token: apiv3_1e3s4wzOBvALr6KdF9HchUGaboECJfiSqPktxDu7
+    editable: true
