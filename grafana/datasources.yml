@@ -10,5 +10,5 @@ datasources:
       dbName: telegraf
       httpMode: POST
     secureJsonData:
-      token: apiv3_1e3s4wzOBvALr6KdF9HchUGaboECJfiSqPktxDu7
+      token: ${INFLUX_TOKEN}
     editable: true
